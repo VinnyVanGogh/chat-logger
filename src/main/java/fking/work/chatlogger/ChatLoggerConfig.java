@@ -109,8 +109,28 @@ public interface ChatLoggerConfig extends Config {
     }
 
     @ConfigItem(
-        section = LOGGING_SECT, 
-        keyName = "archive_count", 
+        section = LOGGING_SECT,
+        keyName = "split_private",
+        name = "Split private chat per person",
+        description = "Logs private messages to private/<name>/latest.log, one file per person"
+    )
+    default boolean splitPrivateChat() {
+        return false;
+    }
+
+    @ConfigItem(
+        section = LOGGING_SECT,
+        keyName = "split_clan",
+        name = "Split clan chat per clan",
+        description = "Logs clan chat to clan/<clan name>/latest.log, one file per clan"
+    )
+    default boolean splitClanChat() {
+        return false;
+    }
+
+    @ConfigItem(
+        section = LOGGING_SECT,
+        keyName = "archive_count",
         name = "Archive Count", 
         description = "Number of archived days of chat to save (0 for infinite)"
     )

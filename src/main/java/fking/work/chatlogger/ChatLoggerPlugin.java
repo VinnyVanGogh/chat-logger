@@ -1,16 +1,10 @@
 package fking.work.chatlogger;
 
-import org.slf4j.LoggerFactory;
-
 import com.google.gson.Gson;
 import com.google.inject.Inject;
 import com.google.inject.Provides;
 
-import ch.qos.logback.classic.*;
-import ch.qos.logback.classic.encoder.PatternLayoutEncoder;
-import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.rolling.RollingFileAppender;
-import ch.qos.logback.core.rolling.TimeBasedRollingPolicy;
+import ch.qos.logback.classic.Logger;
 import fking.work.chatlogger.ChatEntry.ChatType;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.*;
@@ -46,6 +40,7 @@ public class ChatLoggerPlugin extends Plugin {
     private Gson gson;
 
     private RemoteSubmitter remoteSubmitter;
+    private LogRouter logRouter;
     private Logger publicChatLogger;
     private Logger privateChatLogger;
     private Logger friendsChatLogger;
@@ -72,6 +67,10 @@ public class ChatLoggerPlugin extends Plugin {
     @Override
     protected void shutDown() {
         shutdownRemoteSubmitter();
+        if (logRouter != null) {
+            logRouter.stopAll();
+            logRouter = null;
+        }
     }
 
     @Subscribe
@@ -97,12 +96,41 @@ public class ChatLoggerPlugin extends Plugin {
     }
 
     private void initLoggers() {
-        publicChatLogger = setupLogger("PublicChatLogger", "public");
-        privateChatLogger = setupLogger("PrivateChatLogger", "private");
-        friendsChatLogger = setupLogger("FriendsChatLogger", "friends");
-        clanChatLogger = setupLogger("ClanChatLogger", "clan");
-        groupChatLogger = setupLogger("GroupChatLogger", "group");
-        gameChatLogger = setupLogger("GameChatLogger", "game");
+        if (logRouter != null) {
+            logRouter.stopAll();
+        }
+
+        String directory = BASE_DIRECTORY;
+
+        if (config.logChatPerUser()) {
+            directory += client.getLocalPlayer().getName() + "/";
+        }
+
+        logRouter = new LogRouter(directory, config.archiveCount());
+        publicChatLogger = logRouter.logger("public", null);
+        friendsChatLogger = logRouter.logger("friends", null);
+        groupChatLogger = logRouter.logger("group", null);
+        gameChatLogger = logRouter.logger("game", null);
+        // Private and clan loggers are looked up per message when they are split per person / clan
+        privateChatLogger = logRouter.logger("private", null);
+        clanChatLogger = logRouter.logger("clan", null);
+    }
+
+    private Logger privateLogger(String partner) {
+        return config.splitPrivateChat() ? logRouter.logger("private", partner) : privateChatLogger;
+    }
+
+    private Logger clanLogger(ChatMessage event) {
+        if (!config.splitClanChat()) {
+            return clanChatLogger;
+        }
+        // For clan chat the sender is the name of the clan the message came from
+        String clanName = event.getSender();
+        if (clanName == null || clanName.isEmpty()) {
+            ClanChannel channel = event.getType() == ChatMessageType.CLAN_GUEST_CHAT ? client.getGuestClanChannel() : client.getClanChannel();
+            clanName = channel != null ? channel.getName() : null;
+        }
+        return logRouter.logger("clan", clanName);
     }
 
     private void startRemoteSubmitter() {
@@ -161,7 +189,8 @@ public class ChatLoggerPlugin extends Plugin {
             return;
         }
         // If we need to reload loggers
-        if (event.getKey().equals("per_user") || event.getKey().equals("archive_count")) {
+        if (event.getKey().equals("per_user") || event.getKey().equals("archive_count")
+            || event.getKey().equals("split_private") || event.getKey().equals("split_clan")) {
             triggerInit();
         }
         startRemoteSubmitter();
@@ -212,10 +241,11 @@ public class ChatLoggerPlugin extends Plugin {
             case CLAN_GUEST_CHAT:
             case CLAN_MESSAGE:
                 if (config.logClanChat()) {
+                    Logger clanLogger = clanLogger(event);
                     if (event.getType() == ChatMessageType.CLAN_MESSAGE) {
-                        clanChatLogger.info("{}", event.getMessage());
+                        clanLogger.info("{}", event.getMessage());
                     } else {
-                        clanChatLogger.info("{}: {}", event.getName(), event.getMessage());
+                        clanLogger.info("{}: {}", event.getName(), event.getMessage());
                     }
                 }
 
@@ -234,7 +264,7 @@ public class ChatLoggerPlugin extends Plugin {
             case PRIVATECHATOUT:
                 if (config.logPrivateChat()) {
                     String predicate = event.getType() == ChatMessageType.PRIVATECHATOUT ? "To" : "From";
-                    privateChatLogger.info("{} {}: {}", predicate, event.getName(), event.getMessage());
+                    privateLogger(event.getName()).info("{} {}: {}", predicate, event.getName(), event.getMessage());
                 }
                 break;
             case MODCHAT:
@@ -251,44 +281,4 @@ public class ChatLoggerPlugin extends Plugin {
         remoteSubmitter.queue(ChatEntry.from(messageId, ChatType.CLAN, channelName, rank, event));
     }
 
-    private Logger setupLogger(String loggerName, String subFolder) {
-        LoggerContext context = (LoggerContext) LoggerFactory.getILoggerFactory();
-
-        PatternLayoutEncoder encoder = new PatternLayoutEncoder();
-        encoder.setContext(context);
-        encoder.setPattern("%d{HH:mm:ss} %msg%n");
-        encoder.start();
-
-        String directory = BASE_DIRECTORY;
-
-        if (config.logChatPerUser()) {
-            directory += client.getLocalPlayer().getName() + "/";
-        }
-
-        directory += subFolder + "/";
-
-        RollingFileAppender<ILoggingEvent> appender = new RollingFileAppender<>();
-        appender.setFile(directory + "latest.log");
-        appender.setAppend(true);
-        appender.setEncoder(encoder);
-        appender.setContext(context);
-
-        TimeBasedRollingPolicy<ILoggingEvent> logFilePolicy = new TimeBasedRollingPolicy<>();
-        logFilePolicy.setContext(context);
-        logFilePolicy.setParent(appender);
-        logFilePolicy.setFileNamePattern(directory + "chatlog_%d{yyyy-MM-dd}.log");
-        logFilePolicy.setMaxHistory(config.archiveCount());
-        logFilePolicy.start();
-
-        appender.setRollingPolicy(logFilePolicy);
-        appender.start();
-
-        Logger logger = context.getLogger(loggerName);
-        logger.detachAndStopAllAppenders();
-        logger.setAdditive(false);
-        logger.setLevel(Level.INFO);
-        logger.addAppender(appender);
-
-        return logger;
-    }
 }
