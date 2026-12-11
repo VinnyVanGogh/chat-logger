@@ -11,7 +11,6 @@ import net.runelite.api.*;
 import net.runelite.api.clan.ClanChannel;
 import net.runelite.api.clan.ClanChannelMember;
 import net.runelite.api.events.*;
-import net.runelite.client.RuneLite;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.events.ConfigChanged;
@@ -21,10 +20,10 @@ import net.runelite.client.util.Text;
 import okhttp3.OkHttpClient;
 
 @Slf4j
-@PluginDescriptor(name = "Chat Logger", description = "Logs chat messages to a file")
+@PluginDescriptor(name = "Chat Logger", description = "Logs chat messages to a file",
+    internalName = "chatlogger", legacyDataDirectory = "chatlogs")
 public class ChatLoggerPlugin extends Plugin {
 
-    private static final String BASE_DIRECTORY = RuneLite.RUNELITE_DIR + "/chatlogs/";
     private static final int CHANNEL_UNRANKED = -2;
 
     @Inject
@@ -100,7 +99,7 @@ public class ChatLoggerPlugin extends Plugin {
             logRouter.stopAll();
         }
 
-        String directory = BASE_DIRECTORY;
+        String directory = getPluginDirectory() + "/";
 
         if (config.logChatPerUser()) {
             directory += client.getLocalPlayer().getName() + "/";
